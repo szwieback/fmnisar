@@ -209,6 +209,29 @@ def geocode_area(bands: np.ndarray, radar_grid, geogrid, orbit, dem_raster,
     return out_ds.ReadAsArray().reshape(n_bands, geogrid.length, geogrid.width)
 
 
+def geocode_covariance(stack: np.ndarray, window: int, radar_grid, geogrid, orbit, dem_raster,
+                       srange_correction: isce3.core.LUT2d,
+                       az_time_correction: isce3.core.LUT2d = None) -> np.ndarray:
+    """Covariance matrix (N, N, ny, nx) of a channel stack (N, n_az, n_rg) on the map grid.
+
+    The matrix is averaged over a window x window radar boxcar sliding one pixel at a time, then
+    its entries are area-projected. radar_grid is the stack's grid. NaN outside the coverage.
+    """
+    n = stack.shape[0]
+    cov, _ = covariance_matrix(stack, (window, window), stride=1)
+    # each window value sits at its centre, (window - 1) / 2 in from the stack edge
+    half = (window - 1) // 2
+    grid_cov = radar_grid.offset_and_resize(half, half, cov.shape[-2], cov.shape[-1])
+    # area-project the upper triangle (diagonal included); the lower is its conjugate
+    iu = np.triu_indices(n)
+    geo_upper = geocode_area(cov[iu], grid_cov, geogrid, orbit, dem_raster, srange_correction,
+                             az_time_correction)
+    geo_cov = np.zeros((n, n) + geo_upper.shape[1:], dtype=np.complex64)
+    geo_cov[iu] = geo_upper
+    geo_cov[iu[1], iu[0]] = np.conj(geo_upper)
+    return geo_cov
+
+
 def products_from_covariance(cov: np.ndarray) -> tuple:
     """(intensity (N, ...), mean coherence, entropy) from a covariance matrix (N, N, ...).
 

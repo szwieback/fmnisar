@@ -121,7 +121,17 @@ def quadpol_h_alpha(
 
     # boxcar-average the outer products to get the 3x3 coherency matrix per pixel
     coherency, _ = covariance_matrix(k, looks, stride)           # (3, 3, n_az_ml, n_rg_ml)
-    t3 = np.moveaxis(coherency, (0, 1), (-2, -1))                # (n_az_ml, n_rg_ml, 3, 3)
+    return quadpol_h_alpha_from_matrix(coherency)
+
+
+def quadpol_h_alpha_from_matrix(coherency: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Quad-pol entropy, alpha and anisotropy from an averaged 3x3 Pauli coherency matrix T3.
+
+    coherency : complex, shape (3, 3, ...); the already averaged matrix, e.g. from
+    quadpol_h_alpha's boxcar or geocoded by area projection. Returns arrays of shape (...),
+    as described in quadpol_h_alpha.
+    """
+    t3 = np.moveaxis(coherency, (0, 1), (-2, -1))                # (..., 3, 3)
 
     # eigh sorts ascending, flip so index 0 is the largest eigenvalue
     eigvals, eigvecs = np.linalg.eigh(t3)
@@ -133,7 +143,7 @@ def quadpol_h_alpha(
     entropy = -np.sum(p * np.log(np.where(p > 0, p, 1.0)), axis=-1) / np.log(3)
 
     # each eigenvector's alpha is the angle off the first Pauli component; modulus drops its phase
-    alpha_i = np.arccos(np.clip(np.abs(eigvecs[..., 0, :]), 0.0, 1.0))   # (n_az_ml, n_rg_ml, 3)
+    alpha_i = np.arccos(np.clip(np.abs(eigvecs[..., 0, :]), 0.0, 1.0))   # (..., 3)
     alpha = np.sum(p * alpha_i, axis=-1)
 
     # split between the two minor eigenvalues
