@@ -126,11 +126,12 @@ def main() -> None:
         chip = SubapertureChip(sub, args.rslc, extent, pol=pol)
         deweight_area = tuple(min(d, n) for d, n in zip((8192, 1024), chip.scene_shape))
         looks = chip.process(deweight_area=deweight_area)
-        # full aperture: the RSLC itself, demodulated by the chip Doppler centroid so it is baseband too
+        # full aperture: the RSLC itself, demodulated by the same Doppler centroid phase as the looks
         t = meta.az_time[extent.az_start:extent.az_stop]
-        full = chip.read() * np.exp(-2j * np.pi * chip.doppler_centroid * t)[:, None]
+        r = meta.slant_range[extent.rg_start:extent.rg_stop]
+        full = chip.read() * np.exp(-1j * chip.doppler_centroid.phase(t, r))
         centroids, bandwidth = sublook_centroids_hz(sub)
-        print(f'{pol}: chip DC {chip.doppler_centroid:.1f} Hz, look centres {np.round(centroids, 1)} Hz '
+        print(f'{pol}: chip DC {chip.doppler_centroid_hz:.1f} Hz, look centres {np.round(centroids, 1)} Hz '
               f'from DC, look bandwidth {bandwidth:.1f} Hz')
 
         stack, mask = geocode_complex(np.stack([full, *looks]), grid, geogrid, orbit, dem_raster, srange_lut, az_lut)

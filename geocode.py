@@ -22,7 +22,7 @@ from isce3.atmosphere.tec_product import tec_lut2d_from_json_az, tec_lut2d_from_
 from nisar.workflows.dumpconfig import point_to_epsg
 from osgeo import gdal, osr
 
-from products import boxcar, entropy, mean_coherence
+from products import boxcar, covariance_matrix, entropy, mean_coherence
 from subaperture import AzimuthSubaperture, SubapertureMetaData
 from ioput import _box_corners, load_orbit
 from subaperture_chip import ChipExtent, SubapertureChip

@@ -87,6 +87,7 @@ def process_chip(rslc_path, geogrid, stem: str, folder_out, meta, pols, orbit, d
     radar_grid = chip_radar_grid(rslc_path, extent)
     geo = (radar_grid, geogrid, orbit, dem_raster, srange_lut, az_lut)
     az_time = meta.az_time[extent.az_start:extent.az_stop]
+    slant_range = meta.slant_range[extent.rg_start:extent.rg_stop]
 
     full, bands, names = {}, [], []
     for pol in pols:
@@ -100,9 +101,8 @@ def process_chip(rslc_path, geogrid, stem: str, folder_out, meta, pols, orbit, d
             # de-weighting area clamped so cropped RSLCs smaller than the default still work
             deweight_area = tuple(min(d, n) for d, n in zip((8192, 1024), chip.scene_shape))
             stacks[n_sub] = chip.process(deweight_area=deweight_area)
-        # full aperture: the RSLC itself, demodulated by the chip Doppler centroid so it is baseband
-        doppler_centroid = chip.doppler_centroid
-        full[pol] = chip.read() * np.exp(-2j * np.pi * doppler_centroid * az_time)[:, None]
+        # full aperture: the RSLC itself, demodulated by the same Doppler centroid phase as the looks
+        full[pol] = chip.read() * np.exp(-1j * chip.doppler_centroid.phase(az_time, slant_range))
 
         # phase variance: spread of the adjacent sub-look phase differences
         cov = geocode_covariance(stacks[args.pv_looks], args.pv_window, *geo)
@@ -139,7 +139,7 @@ def process_chip(rslc_path, geogrid, stem: str, folder_out, meta, pols, orbit, d
                   rg_start=extent.rg_start, ionosphere_correction=args.tec.name if args.tec else 'none')
     write_geotiff(folder_out / f'{stem}_slc.tif', slc, geogrid, list(pols),
                   dict(common, baseband=True, flatten=False,
-                       chip_doppler_centroid_hz=repr(float(doppler_centroid)),
+                       chip_doppler_centroid_hz=repr(chip.doppler_centroid_hz),
                        az_time_epoch=radar_grid.ref_epoch.isoformat()))
     write_geotiff(folder_out / f'{stem}_products.tif', np.stack(bands).astype(np.float32), geogrid, names,
                   dict(common, overlap=args.overlap, alpha_units='rad',
