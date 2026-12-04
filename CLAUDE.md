@@ -78,13 +78,16 @@ Contents:
    look nearest Nyquist loses about 17-26 % power at terrain correction, gamma12 drops 3-20 %, and
    per-pixel features barely correlate with the numpy path. Fix: pass `force_dask=False` to
    `do_subaps`; a global `ifftshift` then matches numpy to rounding error. Whether Juan's reference
-   run was affected is not known.
+   run was affected is not known. Fixed upstream in sarpyx `main` `2aadee3` (PR #39): it rechunks to
+   one azimuth chunk, then applies `da.fft.ifftshift`. `force_dask=True` is only safe from that commit.
 5. Minor: sarpyx can de-weight IW data with the wrong swath's Hamming coefficient
    (`sarpyx/processor/core/meta.py:84,104`, commit `ba2bf57`). `Handler` takes the first annotation
    file from an unsorted `os.walk`, so the value depends on filesystem order. The azimuth coefficient
    is 0.70 for IW1 and 0.75 for IW2 and IW3; 4 of the 7 S1 AOIs used the wrong one in our run. It
    barely changes `local_shift` (up to 9 Hz). Its effect on the look split and features is not
    measured. `AzimBand` comes from the same file; other uses of those values are not traced.
+   Fixed upstream in `2aadee3`: `Handler` selects the annotation by swath and polarization
+   (`safe_swath`, `safe_polarization` in `do_subaps`) and raises an error if the match is not unique.
 6. sarpyx's `local_shift` can discard about half the IW azimuth band
    (`sarpyx/processor/core/subaperture_full_img.py:729,1183,1225`, commit `ba2bf57`, code present
    since `baa1fa4`). After `iw_roll_shift` has centered the spectrum, it rolls again to put the peak
@@ -96,7 +99,18 @@ Contents:
    coefficient (flaw 5) does not remove these shifts. The shift is not rolled back, but it is common
    to all looks, so it should cancel in inter-look features. Its effect on the selected `W` is not
    measured; that needs a full run with `iw_doppler_centroid_correction=False`. Whether Juan's run
-   had it on is not known.
+   had it on is not known. Fixed upstream in `2aadee3`: `ss` and `ee` now move with `local_shift`
+   (wrapping at the array boundary), so no band is lost. The shift itself is still applied.
+7. sarpyx splits the IW band into looks of equal energy by default (`iw_equal_energy_split=True`,
+   `_compute_iw_subband_edges`), so look centres are generally not equally spaced in frequency. That
+   breaks the equal-spacing requirement in flaw 1. The spacing on real data is not measured; the
+   de-weighted profile is nearly flat, so it may be close to even. Also on by default,
+   `iw_crosslook_row_balance` applies a smooth per-row real gain to each look (257-row window, clip
+   1.5), meant to hide burst-related tonal inversions from the full-image decomposition.
+
+`scripts/esa_validation_framework/ZACH_SARPYX_NOTEBOOK_PACKAGE/` is an example S1 workflow (SNAP
+graph1, `do_subaps` on sarpyx `main` with `force_dask=True`, SNAP terrain correction). It says it is
+not an exact reproduction of the historical run, so it does not settle flaws 4 and 6 for that run.
 
 `subaperture.py` already avoids 1 and 2: `AzimuthSubaperture` uses equally spaced centroids
 (`_compute_subaperture_params`) and per-look demodulation with a common reference line

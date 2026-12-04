@@ -123,6 +123,36 @@ def point_target_score(slc_sub: np.ndarray, dphimean: np.ndarray) -> np.ndarray:
     return numerator / denominator
 
 
+def point_target_score_ml(covariance: np.ndarray, n_theta: int = 128) -> tuple[np.ndarray, np.ndarray]:
+    """Multilooked point-target score: fit of a linear phase ramp across the sub-apertures to the
+    coherence matrix, using all N(N-1)/2 pairs, per pixel.
+
+    covariance : complex, shape (n_sub, n_sub, ...), e.g. from covariance_matrix.
+    Score R = max over theta of a^H G a / N^2, with G the complex coherence matrix and
+    a_n = exp(j n theta) the stationary point-target model (phase step theta = sub-pixel azimuth
+    position). R is 1 for a single coherent scatterer and drops towards 1/N for speckle; pairs are
+    weighted by their coherence, so the speckle floor falls with the number of looks.
+    theta is searched on n_theta steps over [-pi, pi). Returns (R, best theta [rad]).
+    theta is the true per-step phase increment, the negative of diffphase_statistics' mean.
+    Pixels with a non-finite or zero-power covariance come back NaN in both outputs.
+    """
+    n_sub = covariance.shape[0]
+    power = np.real(np.einsum('ii...->i...', covariance))
+    gamma = covariance / np.sqrt(power[:, None] * power[None, :])
+    # a^H G a = N + 2 Re sum_m exp(+j m theta) D_m, with D_m the sum of the m-th upper diagonal of G
+    diag_sums = [np.sum([gamma[i, i + m] for i in range(n_sub - m)], axis=0) for m in range(1, n_sub)]
+    best = np.full(covariance.shape[2:], -np.inf)
+    best_theta = np.zeros(covariance.shape[2:])
+    for theta in np.linspace(-np.pi, np.pi, n_theta, endpoint=False):
+        q = n_sub + 2 * np.real(sum(np.exp(1j * m * theta) * d for m, d in enumerate(diag_sums, start=1)))
+        better = q > best
+        best = np.where(better, q, best)
+        best_theta = np.where(better, theta, best_theta)
+    # q is NaN at no-data pixels and never beats -inf there; report those as NaN
+    found = np.isfinite(best)
+    return np.where(found, best / n_sub ** 2, np.nan), np.where(found, best_theta, np.nan)
+
+
 def normalized_variance(slc_sub: np.ndarray) -> np.ndarray:
     #Variance of single-look log-intensity across sub-apertures
     log_intensity = np.log(np.abs(slc_sub) ** 2)

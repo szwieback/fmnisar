@@ -69,6 +69,17 @@ def main() -> None:
                         help="turn off sarpyx's iw_doppler_centroid_correction in step 2")
     parser.add_argument('--delete-work', action='store_true',
                         help='delete each AOI\'s step 2 intermediates once its TC product is verified')
+    parser.add_argument('--notebook-workflow', action='store_true',
+                        help='step 2 with process_s1_subaperture_aoi_notebook.py (Juan\'s notebook package)')
+    parser.add_argument('--radar-crop-buffer-deg', type=float, default=None,
+                        help='notebook workflow: crop in radar geometry (AOI box plus this margin) before TC')
+    parser.add_argument('--slc-dir', type=Path, default=None,
+                        help='where the SAFE products are (default <output-dir>/slc); lets runs share downloads')
+    parser.add_argument('--sarpyx-checkout', type=Path, default=None,
+                        help='run step 2 against this sarpyx checkout (run_with_sarpyx.py) instead of '
+                             'the env\'s installed sarpyx')
+    parser.add_argument('--only-aoi', nargs='+', default=None,
+                        help='restrict steps 1 and 2 to these AOI ids (steps 3-6 read whatever is in the experiment)')
     args = parser.parse_args()
 
     framework = args.framework_dir.resolve()
@@ -78,14 +89,19 @@ def main() -> None:
     for path in (code, manifest, gpkg):
         if not path.exists():
             raise SystemExit(f'not found in the framework directory: {path}')
-    out = args.output_dir.resolve()
+    # absolute() rather than resolve(): a symlink is how a drive with spaces in its name gets in
+    out = args.output_dir.absolute()
     # sarpyx joins GPT arguments into one string, so product paths must not contain spaces
-    if ' ' in str(out):
-        raise SystemExit(f'--output-dir must not contain spaces: {out}')
+    slc_dir = args.slc_dir.absolute() if args.slc_dir else out / 'slc'
+    for flag, path in (('--output-dir', out), ('--slc-dir', slc_dir)):
+        if ' ' in str(path):
+            raise SystemExit(f'{flag} must not contain spaces: {path}')
     rows, windows = read_manifest(manifest)
+    if args.only_aoi:
+        rows = [row for row in rows if row['aoi_id'] in args.only_aoi]
     print(f'{len(rows)} product-AOI observations, windows {windows}, output {out}')
 
-    slc_dir, work_dir, experiment = out / 'slc', out / 'work', out / 'experiment'
+    work_dir, experiment = out / 'work', out / 'experiment'
     landcover_index = out / 'worldcover_index.csv'
     gpt_args = ['--gpt-path', args.gpt_path, '--gpt-memory', args.gpt_memory]
     if args.snap_userdir:
@@ -93,20 +109,34 @@ def main() -> None:
 
     process_args = [flag for flag, on in (('--no-local-shift', args.no_local_shift),
                                           ('--delete-work', args.delete_work)) if on]
+    if args.notebook_workflow and args.no_local_shift:
+        raise SystemExit('--no-local-shift does not apply to the notebook workflow')
+    if args.radar_crop_buffer_deg is not None:
+        if not args.notebook_workflow:
+            raise SystemExit('--radar-crop-buffer-deg applies to the notebook workflow only')
+        process_args += ['--radar-crop-buffer-deg', args.radar_crop_buffer_deg]
+    process_script = HERE / ('process_s1_subaperture_aoi_notebook.py' if args.notebook_workflow
+                             else 'process_s1_subaperture_aoi.py')
+    # step 2 interpreter: the env's sarpyx, or the given checkout through the launcher
+    process_cmd = [sys.executable, process_script]
+    if args.sarpyx_checkout:
+        process_cmd = [sys.executable, HERE / 'run_with_sarpyx.py',
+                       args.sarpyx_checkout.expanduser(), process_script]
 
     if 1 in args.steps:
         run([sys.executable, HERE / 'download_s1_slc.py', '--manifest', manifest,
-             '--output-dir', slc_dir])
+             '--output-dir', slc_dir, *(['--only-aoi', *args.only_aoi] if args.only_aoi else [])])
 
     if 2 in args.steps:
         for row in rows:
             product, aoi, swath = row['source_product'], row['aoi_id'], row['swath']
-            run([sys.executable, HERE / 'process_s1_subaperture_aoi.py',
+            run([*process_cmd,
                  '--safe', slc_dir / f'{product}.SAFE', '--aoi-id', aoi, '--swath', swath,
                  '--aoi-gpkg', gpkg, '--experiment-root', experiment, '--work-root', work_dir,
                  '--gpt-parallelism', args.gpt_parallelism, *gpt_args, *process_args])
             l_dir = experiment / product / aoi / swath / 'L3'
-            tc_data = l_dir / 'tc' / f'{product}_PDEC_{aoi}_SUB_TC.data'
+            tc_name = f'{product}_{aoi}_SUB_TC' if args.notebook_workflow else f'{product}_PDEC_{aoi}_SUB_TC'
+            tc_data = l_dir / 'tc' / f'{tc_name}.data'
             for w in windows:
                 run([sys.executable, code / 'generate_subap_features.py', '--input-root', tc_data,
                      '--output-root', l_dir / 'features' / f'W{w}', '--win-size', w, '--quiet'])
