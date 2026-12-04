@@ -39,7 +39,11 @@ def main() -> None:
     landcover_index = out / 'worldcover_index.csv'
 
     # Juan's coherence, phase difference and phase variance features, per TC product and window
-    tc_dirs = [] if args.skip_features else sorted(experiment.glob('*/*/IW*/L*/tc/*_TC.data'))
+    # Juan's metric, review and map steps keep only folders named exactly L3 (--only-l 3)
+    skipped = sorted({p.name for p in experiment.glob('*/*/IW*/L*') if p.name != 'L3'})
+    if skipped:
+        print(f'not in the selection (look folders other than L3): {skipped}')
+    tc_dirs = [] if args.skip_features else sorted(experiment.glob('*/*/IW*/L3/tc/*_TC.data'))
     print(f'{len(tc_dirs)} TC products to make features from')
     for tc in tc_dirs:
         for w in WINDOWS:

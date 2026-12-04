@@ -76,7 +76,7 @@ def main() -> None:
     parser.add_argument('--slc-dir', type=Path, default=None,
                         help='where the SAFE products are (default <output-dir>/slc); lets runs share downloads')
     parser.add_argument('--sarpyx-checkout', type=Path, default=None,
-                        help='run step 2 against this sarpyx checkout (scratch/run_with_sarpyx.py) instead of '
+                        help='run step 2 against this sarpyx checkout (run_with_sarpyx.py) instead of '
                              'the env\'s installed sarpyx')
     parser.add_argument('--only-aoi', nargs='+', default=None,
                         help='restrict steps 1 and 2 to these AOI ids (steps 3-6 read whatever is in the experiment)')
@@ -92,14 +92,15 @@ def main() -> None:
     # absolute() rather than resolve(): a symlink is how a drive with spaces in its name gets in
     out = args.output_dir.absolute()
     # sarpyx joins GPT arguments into one string, so product paths must not contain spaces
-    if ' ' in str(out):
-        raise SystemExit(f'--output-dir must not contain spaces: {out}')
+    slc_dir = args.slc_dir.absolute() if args.slc_dir else out / 'slc'
+    for flag, path in (('--output-dir', out), ('--slc-dir', slc_dir)):
+        if ' ' in str(path):
+            raise SystemExit(f'{flag} must not contain spaces: {path}')
     rows, windows = read_manifest(manifest)
     if args.only_aoi:
         rows = [row for row in rows if row['aoi_id'] in args.only_aoi]
     print(f'{len(rows)} product-AOI observations, windows {windows}, output {out}')
 
-    slc_dir = args.slc_dir.absolute() if args.slc_dir else out / 'slc'
     work_dir, experiment = out / 'work', out / 'experiment'
     landcover_index = out / 'worldcover_index.csv'
     gpt_args = ['--gpt-path', args.gpt_path, '--gpt-memory', args.gpt_memory]
@@ -119,12 +120,12 @@ def main() -> None:
     # step 2 interpreter: the env's sarpyx, or the given checkout through the launcher
     process_cmd = [sys.executable, process_script]
     if args.sarpyx_checkout:
-        process_cmd = [sys.executable, HERE.parents[1] / 'scratch' / 'run_with_sarpyx.py',
+        process_cmd = [sys.executable, HERE / 'run_with_sarpyx.py',
                        args.sarpyx_checkout.expanduser(), process_script]
 
     if 1 in args.steps:
         run([sys.executable, HERE / 'download_s1_slc.py', '--manifest', manifest,
-             '--output-dir', slc_dir])
+             '--output-dir', slc_dir, *(['--only-aoi', *args.only_aoi] if args.only_aoi else [])])
 
     if 2 in args.steps:
         for row in rows:

@@ -217,6 +217,9 @@ def geocode_covariance(stack: np.ndarray, window: int, radar_grid, geogrid, orbi
     The matrix is averaged over a window x window radar boxcar sliding one pixel at a time, then
     its entries are area-projected. radar_grid is the stack's grid. NaN outside the coverage.
     """
+    # an even window is centred between radar pixels, which a whole-pixel grid offset cannot place
+    if window % 2 == 0:
+        raise ValueError(f'window must be odd, got {window}')
     n = stack.shape[0]
     cov, _ = covariance_matrix(stack, (window, window), stride=1)
     # each window value sits at its centre, (window - 1) / 2 in from the stack edge

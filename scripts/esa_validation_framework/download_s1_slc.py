@@ -25,11 +25,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--manifest', type=Path, required=True)
     parser.add_argument('--output-dir', type=Path, required=True)
+    parser.add_argument('--only-aoi', nargs='+', default=None, help='download only the products of these AOI ids')
     args = parser.parse_args()
 
     # one entry per product; the manifest repeats a product that covers two AOIs
     with open(args.manifest, newline='') as f:
-        products = sorted({row['source_product'] for row in csv.DictReader(f)})
+        products = sorted({row['source_product'] for row in csv.DictReader(f)
+                           if not args.only_aoi or row['aoi_id'] in args.only_aoi})
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
     login, _, password = netrc.netrc().authenticators('urs.earthdata.nasa.gov')

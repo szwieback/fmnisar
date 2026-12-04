@@ -45,11 +45,20 @@ def aoi_wkt(gpkg: Path, aoi_id: str) -> str:
     return rows.geometry.iloc[0].wkt
 
 
-def run_gpt(cmd: list) -> None:
-    """Run one gpt graph the way the notebook does."""
+def run_gpt(cmd: list, dim: Path) -> None:
+    """Run one gpt graph the way the notebook does, unless a finished run already wrote dim.
+
+    SNAP writes the .dim header before the band data, so the .dim alone does not show the product
+    is complete. A <name>.done marker is written after gpt returns and is what a rerun checks.
+    """
+    done = dim.with_suffix('.done')
+    if done.exists():
+        print(f'{dim.name}: already written')
+        return
     cmd = [str(c) for c in cmd]
     print('Running:', ' '.join(cmd), flush=True)
     subprocess.run(cmd, check=True)  # nosec B603
+    done.touch()
 
 
 def band_names(dim: Path) -> set:
@@ -76,6 +85,15 @@ def main() -> None:
                              'geometry before terrain correction, instead of terrain-correcting the full swath')
     args = parser.parse_args()
 
+    # the SNAP graphs come with Juan's notebook package and are not part of this repository
+    for graph in ('graph1.xml', 'graph2.xml'):
+        if not (GRAPH_DIR / graph).is_file():
+            raise SystemExit(f'SNAP graph not found: {GRAPH_DIR / graph}')
+    # memory and user directory (orbit and DEM cache) for the gpt calls made here
+    gpt_opts = [f'-J-Xmx{args.gpt_memory}']
+    if args.snap_userdir:
+        gpt_opts.append(f'-J-Dsnap.userdir={Path(args.snap_userdir).expanduser().as_posix()}')
+
     product = args.safe.name.removesuffix('.SAFE')
     n_looks = args.n_subapertures
     l_dir = args.experiment_root / product / args.aoi_id / args.swath / f'L{n_looks}'
@@ -91,9 +109,8 @@ def main() -> None:
     # 1. graph1 on the full swath, all bursts, both polarizations as the graph selects them
     pre_base = work_dir / f'{args.swath}_PRE'
     pre_dim = pre_base.with_suffix('.dim')
-    if not pre_dim.exists():
-        run_gpt([args.gpt_path, GRAPH_DIR / 'graph1.xml', f'-Pinput={(args.safe / "manifest.safe").resolve()}',
-                 f'-Poutput={pre_base}', f'-Psubswath={args.swath}', f'-J-Xmx{args.gpt_memory}'])
+    run_gpt([args.gpt_path, GRAPH_DIR / 'graph1.xml', f'-Pinput={(args.safe / "manifest.safe").resolve()}',
+             f'-Poutput={pre_base}', f'-Psubswath={args.swath}', *gpt_opts], pre_dim)
 
     # 2. sub-apertures of the full image, per polarization, with the notebook's settings
     dask.config.set(scheduler='threads', num_workers=1)
@@ -121,19 +138,19 @@ def main() -> None:
         print(f'{pol}: sub-aperture bands written')
 
     # 3. optional radar-geometry crop (subapertures already formed on the full swath), then graph2 terrain correction
-    tc_source = pre_dim
+    # the crop setting goes in the intermediate names, so a rerun with another setting does not reuse them
+    tc_source, crop_tag = pre_dim, ''
     if args.radar_crop_buffer_deg is not None:
+        crop_tag = f'_AOI{args.radar_crop_buffer_deg:g}'.replace('.', 'p')
         aoi = gpd.read_file(args.aoi_gpkg)
         x0, y0, x1, y1 = aoi[aoi['aoi_id'] == args.aoi_id].geometry.iloc[0].buffer(args.radar_crop_buffer_deg).bounds
         region = f'POLYGON (({x0} {y0}, {x1} {y0}, {x1} {y1}, {x0} {y1}, {x0} {y0}))'
-        tc_source = work_dir / f'{args.swath}_PRE_AOI.dim'
-        if not tc_source.exists():
-            run_gpt([args.gpt_path, 'Subset', f'-Ssource={pre_dim}', f'-PgeoRegion={region}', '-PcopyMetadata=true',
-                     '-t', tc_source, f'-J-Xmx{args.gpt_memory}'])
-    full_tc_base = work_dir / f'{args.swath}_TC'
-    if not full_tc_base.with_suffix('.dim').exists():
-        run_gpt([args.gpt_path, GRAPH_DIR / 'graph2.xml', f'-Pinput={tc_source}', f'-Poutput={full_tc_base}',
-                 f'-PmapProjection={MAP_PROJECTION}', f'-J-Xmx{args.gpt_memory}'])
+        tc_source = work_dir / f'{args.swath}_PRE{crop_tag}.dim'
+        run_gpt([args.gpt_path, 'Subset', f'-Ssource={pre_dim}', f'-PgeoRegion={region}', '-PcopyMetadata=true',
+                 '-t', tc_source, *gpt_opts], tc_source)
+    full_tc_base = work_dir / f'{args.swath}{crop_tag}_TC'
+    run_gpt([args.gpt_path, GRAPH_DIR / 'graph2.xml', f'-Pinput={tc_source}', f'-Poutput={full_tc_base}',
+             f'-PmapProjection={MAP_PROJECTION}', *gpt_opts], full_tc_base.with_suffix('.dim'))
 
     # 4. AOI crop of the terrain-corrected product on its own map grid
     op = GPT(product=full_tc_base.with_suffix('.dim'), outdir=l_dir / 'tc', gpt_path=args.gpt_path,
